@@ -88,7 +88,7 @@ function makeLotRecord(value: unknown): LotRecord | null {
   };
 }
 
-export function RoleAnalyticsDashboard({ role }: { role: DashboardRole }) {
+export function RoleAnalyticsDashboard({ role, selectedLoteId }: { role: DashboardRole; selectedLoteId?: string | null }) {
   const { client } = useAuth();
   const [lots, setLots] = useState<LotRecord[]>([]);
   const [documents, setDocuments] = useState<DocumentRecord[]>([]);
@@ -332,7 +332,7 @@ export function RoleAnalyticsDashboard({ role }: { role: DashboardRole }) {
   const activeFilterCount = Number(period !== "30d") + Number(status !== "ALL") + Number(crop !== "ALL")
     + Number(farm !== "ALL") + Number(destination !== "ALL") + Number(dataMode !== "ALL") + Number(Boolean(debouncedSearch));
   const actionHref = role === "ADMIN" ? routeHref("/gerente", "autorizacion")
-    : role === "SUPERVISOR" ? routeHref("/packing", "recepcion")
+    : role === "SUPERVISOR" ? routeHref("/packing", "recepcion", selectedLoteId)
       : routeHref("/campo", "registro");
   const actionLabel = role === "ADMIN" ? "Revisar pendientes"
     : role === "SUPERVISOR" ? "Recibir lotes"
@@ -577,7 +577,7 @@ export function RoleAnalyticsDashboard({ role }: { role: DashboardRole }) {
           </ChartCard>
         </div>
         <div className="min-w-0 xl:col-span-4">
-          <WorkflowQueue role={role} lots={currentLots} />
+          <WorkflowQueue role={role} lots={currentLots} selectedLoteId={selectedLoteId} />
         </div>
       </div>
       <SectionHeading title="Distribución por estado" description={`Estados actuales dentro del mismo conjunto filtrado · ${fmt(currentLots.length)} lotes.`} />
@@ -680,7 +680,7 @@ function SectionHeading({ title, description }: { title: string; description: st
   </div>;
 }
 
-function WorkflowQueue({ role, lots }: { role: DashboardRole; lots: LotRecord[] }) {
+function WorkflowQueue({ role, lots, selectedLoteId }: { role: DashboardRole; lots: LotRecord[]; selectedLoteId?: string | null }) {
   const items = role === "ADMIN"
     ? [{ label: "Pendientes de autorización", status: "PENDIENTE_FIRMA" as const, tab: "autorizacion", path: "/gerente" }]
     : role === "SUPERVISOR"
@@ -697,7 +697,7 @@ function WorkflowQueue({ role, lots }: { role: DashboardRole; lots: LotRecord[] 
     <div className="space-y-2">
       {items.map((item) => {
         const total = countState(lots, item.status);
-        return <a key={item.status} href={routeHref(item.path, item.tab)} className="group flex min-h-16 items-center gap-3 rounded-xl border border-[#17251D]/10 bg-[#F8FAF7] p-3 outline-none transition hover:border-[#2D6A4F]/40 hover:bg-[#F0F6EF] focus-visible:ring-2 focus-visible:ring-[#2D6A4F]">
+        return <a key={item.status} href={routeHref(item.path, item.tab, role === "SUPERVISOR" ? selectedLoteId : null)} className="group flex min-h-16 items-center gap-3 rounded-xl border border-[#17251D]/10 bg-[#F8FAF7] p-3 outline-none transition hover:border-[#2D6A4F]/40 hover:bg-[#F0F6EF] focus-visible:ring-2 focus-visible:ring-[#2D6A4F]">
           <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#E3F0E3] text-lg font-bold tabular-nums text-[#1B4332]">{fmt(total)}</span>
           <span className="min-w-0 flex-1 text-sm font-semibold text-[#17251D]">{item.label}</span>
           <ChevronRight size={17} className="shrink-0 text-[#526157] transition group-hover:translate-x-0.5" aria-hidden="true" />
@@ -723,9 +723,11 @@ function shortCategoryLabel(value: string) {
   return value.length > 11 ? `${value.slice(0, 10)}…` : value;
 }
 
-function routeHref(path: string, tab: string) {
+function routeHref(path: string, tab: string, loteId?: string | null) {
   const basePath = (process.env.NEXT_PUBLIC_BASE_PATH ?? "").replace(/\/$/, "");
-  return `${basePath}${path}/?tab=${encodeURIComponent(tab)}`;
+  const query = new URLSearchParams({ tab });
+  if (loteId) query.set("lote", loteId);
+  return `${basePath}${path}/?${query.toString()}`;
 }
 
 function periodLabel(period: DashboardPeriod, start: string, end: string) {

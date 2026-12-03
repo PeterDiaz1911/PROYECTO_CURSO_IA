@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   ArrowRight,
@@ -43,6 +43,7 @@ const tabDescriptions: Record<string, string> = {
 function PackingWorkspace() {
   const searchParams = useSearchParams();
   const tab = searchParams.get("tab") ?? "panel";
+  const selectedLoteId = searchParams.get("lote");
   const { client } = useAuth();
   const { loading: loadingLotes, error: lotesError } = useRealtimeLotes();
   const lotes = useTraceabilityStore((state) => state.lotesCosecha);
@@ -57,10 +58,30 @@ function PackingWorkspace() {
   const [receivingLotId, setReceivingLotId] = useState<string | null>(null);
   const [receiveError, setReceiveError] = useState("");
   const [receiveNotice, setReceiveNotice] = useState("");
-  const selectedLot = lotes.find((lot) => lot.id === activeLote.id);
-  const approved = activeLote.dias >= activeLote.diasRequeridos
-    && activeLote.ppm <= (destination === "UE" ? 0.3 : 0.5);
+  const selectedLot = selectedLoteId ? lotes.find((lot) => lot.id === selectedLoteId) : undefined;
+  const availablePackingLots = lotes.filter((lot) => lot.status === "Recibido");
+  const approved = selectedLot
+    ? selectedLot.dias >= selectedLot.diasRequeridos
+      && selectedLot.ppm <= (destination === "UE" ? 0.3 : 0.5)
+    : false;
   const currentTab = packingTabs.find((item) => item.id === tab) ?? packingTabs[0];
+
+  useEffect(() => {
+    if (selectedLot && activeLote.id !== selectedLot.id) setActiveLote(selectedLot);
+  }, [activeLote.id, selectedLot, setActiveLote]);
+
+  function tabHref(nextTab: string) {
+    const query = new URLSearchParams(searchParams.toString());
+    query.set("tab", nextTab);
+    return `${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/packing/?${query.toString()}`;
+  }
+
+  function selectLot(lot: HarvestLotRecord) {
+    setActiveLote(lot);
+    const query = new URLSearchParams(searchParams.toString());
+    query.set("lote", lot.id);
+    window.history.replaceState(null, "", `${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/packing/?${query.toString()}`);
+  }
 
   async function receiveLot(lot: HarvestLotRecord) {
     if (!client) {
@@ -84,7 +105,7 @@ function PackingWorkspace() {
     }
     const received = { ...lot, status: "Recibido" as const };
     addOrUpdateLote(received);
-    setActiveLote(received);
+    selectLot(received);
     setReceiveNotice(`Lote ${lot.id} recibido en Packing. Ya puede prepararse para despacho.`);
     setReceivingLotId(null);
   }
@@ -95,8 +116,9 @@ function PackingWorkspace() {
         return (
           <ReceptionView
             lots={lotes}
-            activeLotId={activeLote.id}
-            onSelect={setActiveLote}
+            activeLotId={selectedLoteId ?? ""}
+            onSelect={selectLot}
+            continueHref={tabHref("salida")}
             onReceive={(lot) => void receiveLot(lot)}
             receivingLotId={receivingLotId}
             error={receiveError}
@@ -143,28 +165,54 @@ function PackingWorkspace() {
                     />
                   </label>
                 </div>
-                <div className={`flex items-start gap-3 border p-4 ${approved ? "border-green-200 bg-green-50 text-green-900" : "border-amber-200 bg-amber-50 text-amber-900"}`}>
-                  {approved ? <BadgeCheck size={19} className="mt-0.5 shrink-0" /> : <Clock3 size={19} className="mt-0.5 shrink-0" />}
-                  <div>
-                    <p className="text-sm font-bold">{approved ? "Lote apto para continuar" : "Validación fitosanitaria pendiente"}</p>
-                    <p className="mt-1 text-xs leading-5">
-                      Lote {activeLote.id}: {activeLote.dias} días de carencia (mínimo {activeLote.diasRequeridos}) · {activeLote.ppm} ppm.
-                      {approved ? " Puedes continuar con la preparación para el mercado seleccionado." : " Revisa los requisitos antes de avanzar con el despacho."}
+                {selectedLot ? (
+                  <>
+                    <div className={`flex items-start gap-3 border p-4 ${approved ? "border-green-200 bg-green-50 text-green-900" : "border-amber-200 bg-amber-50 text-amber-900"}`}>
+                      {approved ? <BadgeCheck size={19} className="mt-0.5 shrink-0" /> : <Clock3 size={19} className="mt-0.5 shrink-0" />}
+                      <div>
+                        <p className="text-sm font-bold">{approved ? "Lote apto para continuar" : "Validación fitosanitaria pendiente"}</p>
+                        <p className="mt-1 text-xs leading-5">
+                          Lote {selectedLot.id}: {selectedLot.dias} días de carencia (mínimo {selectedLot.diasRequeridos}) · {selectedLot.ppm} ppm.
+                          {approved ? " Puedes continuar con la preparación para el mercado seleccionado." : " Revisa los requisitos antes de avanzar con el despacho."}
+                        </p>
+                      </div>
+                    </div>
+                    <p className="text-xs leading-5 text-gray-400">
+                      La habilitación se valida nuevamente en Supabase al enviar el expediente. Solo los lotes recibidos por Packing pueden pasar a revisión de Gerencia.
                     </p>
+                  </>
+                ) : (
+                  <div className="border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+                    <p className="font-bold">Selecciona un lote recibido para preparar el despacho.</p>
+                    {availablePackingLots.length > 0 ? (
+                      <label className="mt-3 block text-sm font-semibold">
+                        Lote recibido
+                        <select
+                          value=""
+                          onChange={(event) => {
+                            const lot = availablePackingLots.find((item) => item.id === event.target.value);
+                            if (lot) selectLot(lot);
+                          }}
+                          className="mt-2 h-11 w-full border border-amber-300 bg-white px-3 text-sm text-gray-800 outline-none focus:border-[#1B4332]"
+                        >
+                          <option value="">Selecciona un lote</option>
+                          {availablePackingLots.map((lot) => <option key={lot.id} value={lot.id}>{lot.id} · {lot.cultivo}</option>)}
+                        </select>
+                      </label>
+                    ) : (
+                      <p className="mt-1 text-xs">No hay lotes en estado Recibido. Registra una recepción para continuar.</p>
+                    )}
                   </div>
-                </div>
-                <p className="text-xs leading-5 text-gray-400">
-                  La habilitación se valida nuevamente en Supabase al enviar el expediente. Solo los lotes recibidos por Packing pueden pasar a revisión de Gerencia.
-                </p>
+                )}
               </CardContent>
             </Card>
-            <PackingDispatchSubmission
-              lotId={activeLote.id}
+            {selectedLot && <PackingDispatchSubmission
+              lotId={selectedLot.id}
               destination={destination}
               boxes={boxes}
               eligible={approved}
-              received={selectedLot?.status === "Recibido"}
-            />
+              received={selectedLot.status === "Recibido"}
+            />}
             </div>
             <Card className="h-fit">
               <CardHeader>
@@ -172,10 +220,13 @@ function PackingWorkspace() {
                 <p className="mt-1 text-xs text-gray-500">Datos asociados a la trazabilidad.</p>
               </CardHeader>
               <CardContent className="space-y-3 text-sm">
-                <Detail label="Cultivo" value={activeLote.cultivo} />
-                <Detail label="Fundo" value={activeLote.fundo} />
-                <Detail label="Agroquímico" value={activeLote.agroquimico} />
-                <Detail label="Estado" value={activeLote.estado} />
+                {selectedLot ? <>
+                  <Detail label="ID" value={selectedLot.id} />
+                  <Detail label="Cultivo" value={selectedLot.cultivo} />
+                  <Detail label="Fundo" value={selectedLot.fundo} />
+                  <Detail label="Agroquímico" value={selectedLot.agroquimico} />
+                  <Detail label="Estado" value={selectedLot.status} />
+                </> : <p className="text-sm text-gray-500">Selecciona un lote recibido para ver sus datos.</p>}
               </CardContent>
             </Card>
           </div>
@@ -184,7 +235,7 @@ function PackingWorkspace() {
         return <GestorDocumental readOnly={false} documentos={documentos} />;
       case "panel":
       default:
-        return <RoleAnalyticsDashboard role="SUPERVISOR" />;
+        return <RoleAnalyticsDashboard role="SUPERVISOR" selectedLoteId={selectedLoteId} />;
     }
   }
 
@@ -208,7 +259,7 @@ function PackingWorkspace() {
           return (
             <a
               key={id}
-              href={`${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/packing/?tab=${id}`}
+              href={tabHref(id)}
               aria-current={selected ? "page" : undefined}
               className={`flex min-h-12 items-center gap-2 border px-3 py-2 text-xs font-bold transition sm:text-sm ${selected ? "border-[#1B4332] bg-[#1B4332] text-white" : "border-gray-200 bg-white text-gray-600 hover:border-[#1B4332]/40 hover:text-[#1B4332]"}`}
             >
@@ -224,7 +275,7 @@ function PackingWorkspace() {
 
       <div className={`grid min-h-0 grid-cols-1 items-start gap-6 ${tab === "panel" ? "" : "xl:grid-cols-[minmax(0,1fr)_340px]"}`}>
         <section className="min-w-0">{renderTab()}</section>
-        {tab !== "panel" && <aside className="min-w-0 self-start xl:sticky xl:top-6"><IAValidadorPacking /></aside>}
+        <aside className="min-w-0 self-start xl:sticky xl:top-6"><IAValidadorPacking lotId={selectedLot?.id ?? null} /></aside>
       </div>
     </div>
   );
@@ -325,6 +376,7 @@ function ReceptionView({
   lots,
   activeLotId,
   onSelect,
+  continueHref,
   onReceive,
   receivingLotId,
   error,
@@ -333,6 +385,7 @@ function ReceptionView({
   lots: HarvestLotRecord[];
   activeLotId: string;
   onSelect: (lot: HarvestLotRecord) => void;
+  continueHref: string;
   onReceive: (lot: HarvestLotRecord) => void;
   receivingLotId: string | null;
   error: string;
@@ -383,7 +436,10 @@ function ReceptionView({
               <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-bold text-[#17211f]">{lot.id}</p><span className="bg-white px-2 py-1 text-[10px] font-bold text-[#1B4332]">{lot.status}</span></div>
               <div className="mt-3 grid gap-2 text-xs text-gray-500 sm:grid-cols-3"><span>{lot.cultivo}</span><span>{lot.fundo}</span><span>Cosecha: {lot.fechaCosecha}</span></div>
             </button>
-            {lot.status === "En tránsito a Packing" && <Button type="button" variant="outline" className="mt-3 min-h-9" disabled={receivingLotId === lot.id} onClick={() => onReceive(lot)}>{receivingLotId === lot.id ? "Registrando recepción…" : "Registrar recepción"}</Button>}
+            <div className="mt-3 flex flex-wrap gap-2">
+              {lot.status === "En tránsito a Packing" && <Button type="button" variant="outline" className="min-h-9" disabled={receivingLotId === lot.id} onClick={() => onReceive(lot)}>{receivingLotId === lot.id ? "Registrando recepción…" : "Registrar recepción"}</Button>}
+              {selected && <a href={continueHref} className="inline-flex min-h-9 items-center justify-center gap-2 rounded-xl bg-[#1B4332] px-3.5 text-sm font-bold text-white transition hover:bg-[#163728]">Continuar a Control de salida <ArrowRight size={14} /></a>}
+            </div>
           </div>;
         })}
       </CardContent>
